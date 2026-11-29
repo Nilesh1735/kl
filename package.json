@@ -1,0 +1,17 @@
+{
+  "name": "outlook-otp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A local web page that signs in to Outlook with Playwright and shows the newest one-time code from your inbox.",
+  "type": "module",
+  "scripts": {
+    "start": "node src/server.mjs",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20.12"
+  },
+  "dependencies": {
+    "playwright": "1.63.0"
+  }
+}

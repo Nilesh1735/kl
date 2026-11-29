@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Outlook OTP</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/style.css" />
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <main class="shell">
+      <header class="top">
+        <h1>Outlook OTP</h1>
+        <p class="account" id="account"></p>
+      </header>
+
+      <section id="pin-view" class="card" hidden>
+        <form id="pin-form" class="stack">
+          <label for="pin">Access PIN</label>
+          <input id="pin" type="password" autocomplete="current-password" required />
+          <button type="submit" class="primary">Unlock</button>
+          <p class="error" id="pin-error" role="alert" hidden></p>
+        </form>
+      </section>
+
+      <section id="main-view" class="card" hidden>
+        <div class="code-block">
+          <p class="label">Latest code</p>
+          <output class="code" id="code" aria-live="polite">––––––</output>
+          <button id="copy" type="button" class="ghost" disabled>Copy</button>
+        </div>
+
+        <dl class="meta" id="meta" hidden>
+          <div><dt>From</dt><dd id="from"></dd></div>
+          <div><dt>Subject</dt><dd id="subject"></dd></div>
+          <div><dt>In Outlook</dt><dd id="received"></dd></div>
+          <div><dt>Fetched</dt><dd id="age"></dd></div>
+        </dl>
+
+        <div class="prompt" id="prompt" role="status" hidden>
+          <p id="prompt-text"></p>
+          <p class="big-number" id="prompt-number" hidden></p>
+          <form id="input-form" class="row" hidden>
+            <label class="sr-only" for="mfa-code">Code from Microsoft</label>
+            <input
+              id="mfa-code"
+              inputmode="numeric"
+              autocomplete="one-time-code"
+              placeholder="Code from Microsoft"
+              required
+            />
+            <button type="submit" class="primary">Send</button>
+          </form>
+        </div>
+
+        <p class="error" id="error" role="alert" hidden></p>
+
+        <div class="status" id="status" aria-live="polite" hidden>
+          <span class="spinner" aria-hidden="true"></span>
+          <span id="step"></span>
+          <button id="cancel" type="button" class="link">Cancel</button>
+        </div>
+
+        <div class="actions">
+          <button id="latest" type="button" class="primary">Get latest code</button>
+          <button id="watch" type="button" class="secondary">Wait for a new code</button>
+        </div>
+        <p class="hint" id="hint"></p>
+
+        <details class="log">
+          <summary>Activity</summary>
+          <ol id="log"></ol>
+        </details>
+
+        <footer class="foot">
+          <button id="forget" type="button" class="link danger">
+            Sign out and forget the saved session
+          </button>
+        </footer>
+      </section>
+    </main>
+  </body>
+</html>
