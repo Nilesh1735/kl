@@ -44,10 +44,13 @@ export async function startMock({
   other = [],
   landing = false,
   email = "me@example.org",
+  // "skippable" or "required": after the password, Microsoft asks to add a
+  // backup email ("Help protect your account"), as seen on 29 Nov 2026.
+  interrupt = null,
 } = {}) {
   const inbox = { focused: [...focused], other: [...other] };
   const sessions = new Set();
-  const stats = { passwordPosts: 0, codePosts: 0 };
+  const stats = { passwordPosts: 0, codePosts: 0, addEmailPosts: 0 };
   let port = 0;
   const loginBase = () => `http://localhost:${port}`;
   const mailBase = () => `http://127.0.0.1:${port}`;
@@ -104,8 +107,20 @@ document.getElementById('f').addEventListener('submit',()=>{document.getElementB
           `<div>Stay signed in?</div><form method="post" action="/login/kmsi"><input type="checkbox" id="KmsiCheckboxField" name="dontshow"><input type="button" id="idBtn_Back" value="No"><input type="submit" id="idSIButton9" name="answer" value="Yes"></form>`,
         );
 
+  const helpProtectPage = () =>
+    page(
+      "Help protect your account",
+      `<h1>Help protect your account</h1><p>Add an email so you can safely sign in to your Microsoft account if you ever get locked out. <a href="#">Learn more</a></p><button type="button" data-testid="primaryButton" onclick="location.href='/login/add-email'">Add email</button>${interrupt === "skippable" ? '<a href="/login/kmsi-page">Not now</a>' : ""}`,
+    );
+
   const afterPassword = () =>
-    mfa ? codePage() : modern ? protectPage() : kmsiPage();
+    interrupt
+      ? helpProtectPage()
+      : mfa
+        ? codePage()
+        : modern
+          ? protectPage()
+          : kmsiPage();
 
   const protectPage = () =>
     page(
@@ -265,6 +280,20 @@ load();setInterval(load,700);
       return send(res, modern ? protectPage() : kmsiPage());
     }
     if (path === "/login/kmsi-page") return send(res, kmsiPage());
+    if (path === "/login/add-email" && req.method === "GET") {
+      return send(
+        res,
+        page(
+          "Help protect your account",
+          `<h1>Help protect your account</h1><form method="post" action="/login/add-email"><input type="email" name="EmailAddress" placeholder="someone@example.com"><button type="submit" data-testid="primaryButton">Next</button></form>`,
+        ),
+      );
+    }
+    if (path === "/login/add-email" && req.method === "POST") {
+      stats.addEmailPosts++;
+      await readForm(req);
+      return send(res, kmsiPage());
+    }
     if (req.method === "POST" && path === "/login/kmsi") {
       if (cookies(req).ret === "landing") {
         return redirect(res, `${landingBase()}/en-us/microsoft-365/outlook`);

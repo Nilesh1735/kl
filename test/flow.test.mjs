@@ -82,7 +82,7 @@ function job(mode, { answers = [] } = {}) {
   };
 }
 
-describe("Outlook automation against the mock", { timeout: 120_000 }, () => {
+describe("Outlook automation against the mock", { timeout: 300_000 }, () => {
   test("classic sign-in, skips a newsletter, then reuses the saved session", async (t) => {
     const { client, mock } = await setup(t, {
       variant: "classic",
@@ -144,6 +144,34 @@ describe("Outlook automation against the mock", { timeout: 120_000 }, () => {
     assert.equal(mock.stats.passwordPosts, 0);
   });
 
+  test("skips Microsoft's add-a-backup-email screen when it can be skipped", async (t) => {
+    const { client, mock } = await setup(t, {
+      variant: "classic",
+      interrupt: "skippable",
+      focused: [microsoft],
+    });
+    const run = job("latest");
+    assert.equal((await client.getCode(run)).code, "330192");
+    assert.ok(
+      run.log.some((l) => l.startsWith("Skipping Microsoft's request")),
+      run.log.join("\n"),
+    );
+    assert.equal(mock.stats.addEmailPosts, 0);
+  });
+
+  test("a required backup email stops with a clear message and fills nothing in", async (t) => {
+    const { client, mock } = await setup(t, {
+      variant: "classic",
+      interrupt: "required",
+      focused: [microsoft],
+    });
+    await assert.rejects(
+      client.getCode(job("latest")),
+      /backup email or phone/,
+    );
+    assert.equal(mock.stats.addEmailPosts, 0);
+  });
+
   test("modern sign-in: avoids 'send a code', asks for MFA, skips the prompt", async (t) => {
     const { client, mock } = await setup(t, {
       variant: "modern",
@@ -161,7 +189,7 @@ describe("Outlook automation against the mock", { timeout: 120_000 }, () => {
       run.log.join("\n"),
     );
     assert.ok(
-      run.log.includes("Skipping an optional Microsoft prompt…"),
+      run.log.some((l) => l.startsWith("Skipping Microsoft's request")),
       run.log.join("\n"),
     );
   });

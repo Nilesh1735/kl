@@ -96,7 +96,10 @@ const TEXT = {
     /^(use (your|my|a) password( instead)?|sign in with (a|your) password|password)$/i,
   otherWays:
     /^(other ways to sign in|sign in another way|use another method|try another way)$/i,
-  skip: /^(skip for now.*|skip|not now|maybe later|no,? thanks|ask (me )?later|remind me later)$/i,
+  skip: /^(skip for now.*|skip|not now|maybe later|no,? thanks|ask (me )?later|remind me later|(i('|’)ll )?do (it|this) later)$/i,
+  // Microsoft asking to add a backup email or phone to the account
+  securityInfo:
+    /(help protect your account|let('|’)s protect your account|add (a |an )?(backup |recovery |alternate |security )?(email|phone)|add security info)/i,
   looksGood: /^looks good!?$/i,
   kmsi: /stay signed in\?/i,
   pickAccount: /(pick|choose) an account/i,
@@ -126,6 +129,13 @@ async function visibleByRole(page, roles, name) {
     if ((await loc.count()) > 0) return loc;
   }
   return null;
+}
+
+async function findSkip(page) {
+  return (
+    (await visibleByRole(page, ["button", "link"], TEXT.skip)) ??
+    (await firstVisible(page, "#iShowSkip"))
+  );
 }
 
 async function bodyText(page) {
@@ -350,7 +360,16 @@ export class OutlookClient {
     }
 
     const { email, password, headless } = this.config;
-    const deadline = Date.now() + 4 * 60_000;
+    // 4 minutes, extended while you finish something in the browser window
+    // yourself (a captcha, adding a backup email), up to 15 minutes in all.
+    const startedAt = Date.now();
+    let deadline = startedAt + 4 * 60_000;
+    const waitingForPerson = () => {
+      deadline = Math.min(
+        startedAt + 15 * 60_000,
+        Math.max(deadline, Date.now() + 3 * 60_000),
+      );
+    };
     const tries = {};
     let passwordSent = false;
     let triedOtherWays = false;
@@ -368,7 +387,7 @@ export class OutlookClient {
       checkAbort(signal);
       if (Date.now() > deadline) {
         throw new Error(
-          "Sign-in took longer than 4 minutes. Run once with HEADLESS=false to see what Microsoft is showing.",
+          "Sign-in didn't finish in time. Run once with HEADLESS=false to see what Microsoft is showing.",
         );
       }
 
@@ -468,6 +487,37 @@ export class OutlookClient {
           message:
             "Microsoft wants a human check. Solve it in the browser window that opened on this computer.",
         });
+        waitingForPerson();
+        await sleep(2000, signal);
+        continue;
+      }
+
+      // "Help protect your account": Microsoft wants a backup email or phone
+      // on the account. Skip it when allowed. Otherwise only you can do it
+      // (Microsoft sends a code to the new address), so nothing on these
+      // screens is ever filled in automatically.
+      if (TEXT.securityInfo.test(text)) {
+        const skip = await findSkip(page);
+        if (skip) {
+          attempt("skip prompt", 6);
+          report(
+            "Skipping Microsoft's request to add a backup email or phone…",
+          );
+          await skip.click();
+          await settle(page, signal);
+          continue;
+        }
+        if (headless) {
+          throw new Error(
+            "Microsoft wants a backup email or phone number added to this account before it opens the inbox. Add one once (account.microsoft.com, then Security), or set HEADLESS=false and do it in the browser window. Then try again.",
+          );
+        }
+        notify({
+          kind: "browser",
+          message:
+            "Microsoft wants a backup email or phone number added to this account. It's a one-time step: finish it in the browser window that opened on this computer (Microsoft sends a code to the address you add). This page carries on by itself afterwards.",
+        });
+        waitingForPerson();
         await sleep(2000, signal);
         continue;
       }
@@ -596,11 +646,9 @@ export class OutlookClient {
         continue;
       }
 
-      const skip =
-        (await visibleByRole(page, ["button", "link"], TEXT.skip)) ??
-        (await firstVisible(page, "#iShowSkip"));
+      const skip = await findSkip(page);
       if (skip) {
-        attempt("skip prompt");
+        attempt("skip prompt", 6);
         report("Skipping an optional Microsoft prompt…");
         await skip.click();
         await settle(page, signal);
