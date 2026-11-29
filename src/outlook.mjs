@@ -50,6 +50,13 @@ const OUTLOOK_HOSTS = new Set([
   "outlook.cloud.microsoft",
 ]);
 
+// Microsoft's own sign-in pages.
+const LOGIN_HOST_RE =
+  /^(login\.(live|microsoftonline|microsoft)\.com|account\.live\.com)$/i;
+
+// Goes straight to sign-in for personal accounts, skipping the start page.
+const PERSONAL_SIGN_IN_URL = "https://outlook.live.com/owa/?nlp=1";
+
 const SEL = {
   email:
     'input[name="loginfmt"], input#usernameEntry, input[type="email"], input#i0116',
@@ -275,15 +282,51 @@ export class OutlookClient {
       : this.findLatestCode(page, job);
   }
 
-  isOnMailHost(page) {
+  isMailHostUrl(url) {
     try {
-      const host = new URL(page.url()).host;
+      const host = new URL(url).host;
       return (
         host === new URL(this.config.mailUrl).host || OUTLOOK_HOSTS.has(host)
       );
     } catch {
       return false;
     }
+  }
+
+  isOnMailHost(page) {
+    return this.isMailHostUrl(page.url());
+  }
+
+  isOnLoginHost(page) {
+    try {
+      return LOGIN_HOST_RE.test(new URL(page.url()).hostname);
+    } catch {
+      return false;
+    }
+  }
+
+  // Signed-out visitors can land on a product page (for example
+  // microsoft.com's Outlook page) instead of the sign-in page. Returns where
+  // its "Sign in" should take us, or null if this isn't such a page.
+  async signInTarget(page) {
+    const name = /^sign in\b/i;
+    const hrefs = await page
+      .getByRole("link", { name })
+      .filter({ visible: true })
+      .evaluateAll((els) => els.map((el) => el.href))
+      .catch(() => []);
+    // The page header has its own "Sign in" that signs in to microsoft.com,
+    // not Outlook, so prefer the link that leads to Outlook.
+    const toOutlook = hrefs.find((href) => this.isMailHostUrl(href));
+    if (toOutlook) return toOutlook;
+
+    const hasSignIn =
+      hrefs.length > 0 || (await visibleByRole(page, ["button"], name));
+    if (!hasSignIn) return null;
+    if (new URL(this.config.mailUrl).host === "outlook.live.com") {
+      return PERSONAL_SIGN_IN_URL;
+    }
+    return hrefs.find((href) => /^https?:/i.test(href)) ?? null;
   }
 
   async isMailboxReady(page) {
@@ -369,6 +412,24 @@ export class OutlookClient {
         }
         await sleep(1000, signal);
         continue;
+      }
+
+      // Checked before any form filling, so the email address never goes
+      // into a box on a product page (a newsletter sign-up, say).
+      if (!this.isOnLoginHost(page)) {
+        const target = await this.signInTarget(page);
+        if (target) {
+          attempt("Outlook start page", 3);
+          report(
+            "Microsoft showed its Outlook start page. Going to the sign-in page…",
+          );
+          await page.goto(target, {
+            waitUntil: "domcontentloaded",
+            timeout: 60_000,
+          });
+          await settle(page, signal);
+          continue;
+        }
       }
 
       // ---- Microsoft sign-in pages ----

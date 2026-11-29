@@ -5,6 +5,8 @@
 //   classic: loginfmt / passwd / idSIButton9 / otc, one form per page
 //   modern:  usernameEntry / passwordEntry / data-testid buttons, a
 //            "send a code" screen first, six code boxes, a skip prompt
+// With `landing: true`, a signed-out visit to the mailbox goes to a product
+// page on http://127.0.0.2:PORT first, like microsoft.com's Outlook page.
 
 import { randomUUID } from "node:crypto";
 import http from "node:http";
@@ -38,6 +40,7 @@ export async function startMock({
   mfaCode = "777111",
   focused = [],
   other = [],
+  landing = false,
 } = {}) {
   const inbox = { focused: [...focused], other: [...other] };
   const sessions = new Set();
@@ -45,6 +48,7 @@ export async function startMock({
   let port = 0;
   const loginBase = () => `http://localhost:${port}`;
   const mailBase = () => `http://127.0.0.1:${port}`;
+  const landingBase = () => `http://127.0.0.2:${port}`;
 
   const modern = variant === "modern";
 
@@ -142,7 +146,23 @@ load();setInterval(load,700);
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, "http://x");
     const onMailHost = req.headers.host?.startsWith("127.0.0.1");
+    const onLandingHost = req.headers.host?.startsWith("127.0.0.2");
     const path = url.pathname;
+
+    if (onLandingHost) {
+      // The header "Sign in" signs in to the product site and comes back
+      // here; only the big "Sign in" button leads to Outlook.
+      return send(
+        res,
+        page(
+          "Microsoft Outlook: AI Email & Calendar",
+          `<header><a href="/">Microsoft</a> <a href="${loginBase()}/login?wreply=landing">Sign in</a></header>
+<main><h1>Microsoft Outlook</h1><p>Manage email and calendar.</p>
+<a href="${mailBase()}/owa/?nlp=1" style="padding:12px;background:#000;color:#fff">Sign in</a> <a href="#">Download</a></main>
+<footer><form onsubmit="alert('newsletter');return false"><input type="email" placeholder="Email address"><button>Subscribe</button></form></footer>`,
+        ),
+      );
+    }
 
     if (onMailHost) {
       if (path === "/test/inbox") {
@@ -156,17 +176,31 @@ load();setInterval(load,700);
           "Set-Cookie": `sid=${token}; Path=/; Max-Age=86400; HttpOnly`,
         });
       }
+      const signedIn = sessions.has(cookies(req).sid);
+      if (path === "/owa/") {
+        return redirect(res, signedIn ? "/mail/0/" : `${loginBase()}/login`);
+      }
       if (path.startsWith("/mail/")) {
-        if (!sessions.has(cookies(req).sid))
-          return redirect(res, `${loginBase()}/login`);
+        if (!signedIn) {
+          return redirect(
+            res,
+            landing
+              ? `${landingBase()}/en-us/microsoft-365/outlook?deeplink=%2Fmail%2F0%2F`
+              : `${loginBase()}/login`,
+          );
+        }
         return send(res, inboxPage());
       }
       res.writeHead(404);
       return res.end();
     }
 
-    if (req.method === "GET" && path === "/login")
-      return send(res, emailPage());
+    if (req.method === "GET" && path === "/login") {
+      const back = url.searchParams.get("wreply") === "landing";
+      return send(res, emailPage(), {
+        "Set-Cookie": back ? "ret=landing; Path=/" : "ret=; Path=/; Max-Age=0",
+      });
+    }
     if (req.method === "POST" && path === "/login/email") {
       await readForm(req);
       if (modern) {
@@ -213,6 +247,9 @@ load();setInterval(load,700);
     }
     if (path === "/login/kmsi-page") return send(res, kmsiPage());
     if (req.method === "POST" && path === "/login/kmsi") {
+      if (cookies(req).ret === "landing") {
+        return redirect(res, `${landingBase()}/en-us/microsoft-365/outlook`);
+      }
       const token = randomUUID();
       sessions.add(token);
       return redirect(res, `${mailBase()}/auth?token=${token}`);

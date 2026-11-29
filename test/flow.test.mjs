@@ -113,6 +113,21 @@ describe("Outlook automation against the mock", { timeout: 120_000 }, () => {
     assert.equal(mock.stats.passwordPosts, 1);
   });
 
+  test("product page first: follows the Sign in that leads to Outlook", async (t) => {
+    const { client, mock } = await setup(t, {
+      variant: "classic",
+      landing: true,
+      focused: [microsoft],
+    });
+    const run = job("latest");
+    assert.equal((await client.getCode(run)).code, "330192");
+    assert.ok(
+      run.log.some((l) => l.includes("Outlook start page")),
+      run.log.join("\n"),
+    );
+    assert.equal(mock.stats.passwordPosts, 1);
+  });
+
   test("modern sign-in: avoids 'send a code', asks for MFA, skips the prompt", async (t) => {
     const { client, mock } = await setup(t, {
       variant: "modern",
