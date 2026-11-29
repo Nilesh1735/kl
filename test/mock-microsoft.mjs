@@ -6,7 +6,9 @@
 //   modern:  usernameEntry / passwordEntry / data-testid buttons, a
 //            "send a code" screen first, six code boxes, a skip prompt
 // With `landing: true`, a signed-out visit to the mailbox goes to a product
-// page on http://127.0.0.2:PORT first, like microsoft.com's Outlook page.
+// page on http://127.0.0.2:PORT, like microsoft.com's Outlook page, unless
+// the address has prompt=select_account. That matches the live site as
+// checked on 29 Nov 2026, including /owa/ bouncing back to the product page.
 
 import { randomUUID } from "node:crypto";
 import http from "node:http";
@@ -41,6 +43,7 @@ export async function startMock({
   focused = [],
   other = [],
   landing = false,
+  email = "me@example.org",
 } = {}) {
   const inbox = { focused: [...focused], other: [...other] };
   const sessions = new Set();
@@ -52,7 +55,7 @@ export async function startMock({
 
   const modern = variant === "modern";
 
-  const emailPage = () =>
+  const emailPage = (error = "") =>
     modern
       ? page(
           "Sign in",
@@ -60,7 +63,7 @@ export async function startMock({
         )
       : page(
           "Sign in",
-          `<div>Sign in</div><form method="post" action="/login/email"><input type="email" name="loginfmt" id="i0116"><input type="submit" id="idSIButton9" value="Next"></form>`,
+          `<div>Sign in</div>${error ? `<div id="usernameError">${error}</div>` : ""}<form method="post" action="/login/email"><input type="email" name="loginfmt" id="i0116"><input name="passwd" type="password" id="i0118" class="moveOffScreen" aria-hidden="true" tabindex="-1" style="position:fixed;right:0;bottom:0;width:10px;height:13px;opacity:0"><input type="submit" id="idSIButton9" value="Next"></form>`,
         );
 
   const passwordPage = (error = "") =>
@@ -150,15 +153,24 @@ load();setInterval(load,700);
     const path = url.pathname;
 
     if (onLandingHost) {
+      // Like go.microsoft.com/fwlink/p/?LinkID=2125442, which the real
+      // page's "Sign in to Outlook" buttons use.
+      if (path === "/fwlink") {
+        return redirect(
+          res,
+          `${mailBase()}/mail/?prompt=select_account&deeplink=mail%2F0%2F`,
+        );
+      }
       // The header "Sign in" signs in to the product site and comes back
-      // here; only the big "Sign in" button leads to Outlook.
+      // here; the /owa/ link bounces back here too.
       return send(
         res,
         page(
           "Microsoft Outlook: AI Email & Calendar",
           `<header><a href="/">Microsoft</a> <a href="${loginBase()}/login?wreply=landing">Sign in</a></header>
 <main><h1>Microsoft Outlook</h1><p>Manage email and calendar.</p>
-<a href="${mailBase()}/owa/?nlp=1" style="padding:12px;background:#000;color:#fff">Sign in</a> <a href="#">Download</a></main>
+<a href="${mailBase()}/owa/?nlp=1" aria-label="Sign in to Outlook" style="padding:12px;background:#000;color:#fff">Sign in</a> <a href="#">Download</a>
+<section><h2>What happened to Hotmail?</h2><a href="/fwlink" aria-label="Sign in to Outlook">Sign in</a></section></main>
 <footer><form onsubmit="alert('newsletter');return false"><input type="email" placeholder="Email address"><button>Subscribe</button></form></footer>`,
         ),
       );
@@ -177,14 +189,13 @@ load();setInterval(load,700);
         });
       }
       const signedIn = sessions.has(cookies(req).sid);
-      if (path === "/owa/") {
-        return redirect(res, signedIn ? "/mail/0/" : `${loginBase()}/login`);
-      }
+      if (path === "/owa/") return redirect(res, "/mail/");
       if (path.startsWith("/mail/")) {
         if (!signedIn) {
+          const prompt = url.searchParams.get("prompt") === "select_account";
           return redirect(
             res,
-            landing
+            landing && !prompt
               ? `${landingBase()}/en-us/microsoft-365/outlook?deeplink=%2Fmail%2F0%2F`
               : `${loginBase()}/login`,
           );
@@ -202,7 +213,15 @@ load();setInterval(load,700);
       });
     }
     if (req.method === "POST" && path === "/login/email") {
-      await readForm(req);
+      const form = await readForm(req);
+      if (form.loginfmt !== email) {
+        return send(
+          res,
+          emailPage(
+            "We couldn't find an account with that username. Try another, or get a new Microsoft account.",
+          ),
+        );
+      }
       if (modern) {
         return send(
           res,

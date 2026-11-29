@@ -54,15 +54,29 @@ const OUTLOOK_HOSTS = new Set([
 const LOGIN_HOST_RE =
   /^(login\.(live|microsoftonline|microsoft)\.com|account\.live\.com)$/i;
 
-// Goes straight to sign-in for personal accounts, skipping the start page.
-const PERSONAL_SIGN_IN_URL = "https://outlook.live.com/owa/?nlp=1";
+// Sign-in pages keep decoy fields for password managers: the email screen
+// on login.microsoftonline.com has a password box moved off-screen, hidden
+// from screen readers and fully transparent. Playwright counts it as
+// visible, so form-field selectors skip fields hidden that way.
+function fields(selector) {
+  const notHidden =
+    ':not([aria-hidden="true"]):not([tabindex="-1"]):not(.moveOffScreen)';
+  return selector
+    .split(",")
+    .map((part) => `${part.trim()}${notHidden}`)
+    .join(", ");
+}
 
 const SEL = {
-  email:
+  email: fields(
     'input[name="loginfmt"], input#usernameEntry, input[type="email"], input#i0116',
-  password:
+  ),
+  password: fields(
     'input[name="passwd"], input#passwordEntry, input[type="password"], input#i0118',
-  code: 'input[name="otc"], input#idTxtBx_SAOTCC_OTC, input[autocomplete="one-time-code"], input[id^="codeEntry-"], input[name="iOttText"]',
+  ),
+  code: fields(
+    'input[name="otc"], input#idTxtBx_SAOTCC_OTC, input[autocomplete="one-time-code"], input[id^="codeEntry-"], input[name="iOttText"]',
+  ),
   primary:
     '#idSIButton9, #idSubmit_SAOTCC_Continue, [data-testid="primaryButton"], button[type="submit"], input[type="submit"]',
   rememberDevice: "#idChkBx_SAOTCC_TD",
@@ -305,28 +319,19 @@ export class OutlookClient {
     }
   }
 
-  // Signed-out visitors can land on a product page (for example
-  // microsoft.com's Outlook page) instead of the sign-in page. Returns where
-  // its "Sign in" should take us, or null if this isn't such a page.
+  // Signed out, outlook.live.com/mail sends you to a product page on
+  // microsoft.com. Adding prompt=select_account sends you to Microsoft's
+  // sign-in page instead; it's where that page's own "Sign in" buttons lead
+  // (via a go.microsoft.com redirect). Checked against the live site on
+  // 29 Nov 2026. On that page "Sign in" is a link; on sign-in screens it's a
+  // submit button, which must not count. Returns the sign-in address, or
+  // null if this isn't such a page.
   async signInTarget(page) {
-    const name = /^sign in\b/i;
-    const hrefs = await page
-      .getByRole("link", { name })
-      .filter({ visible: true })
-      .evaluateAll((els) => els.map((el) => el.href))
-      .catch(() => []);
-    // The page header has its own "Sign in" that signs in to microsoft.com,
-    // not Outlook, so prefer the link that leads to Outlook.
-    const toOutlook = hrefs.find((href) => this.isMailHostUrl(href));
-    if (toOutlook) return toOutlook;
-
-    const hasSignIn =
-      hrefs.length > 0 || (await visibleByRole(page, ["button"], name));
-    if (!hasSignIn) return null;
-    if (new URL(this.config.mailUrl).host === "outlook.live.com") {
-      return PERSONAL_SIGN_IN_URL;
-    }
-    return hrefs.find((href) => /^https?:/i.test(href)) ?? null;
+    const signIn = await visibleByRole(page, ["link"], /^sign in\b/i);
+    if (!signIn) return null;
+    const url = new URL(this.config.mailUrl);
+    url.searchParams.set("prompt", "select_account");
+    return url.href;
   }
 
   async isMailboxReady(page) {
@@ -364,6 +369,12 @@ export class OutlookClient {
       if (Date.now() > deadline) {
         throw new Error(
           "Sign-in took longer than 4 minutes. Run once with HEADLESS=false to see what Microsoft is showing.",
+        );
+      }
+
+      if (page.url().startsWith("chrome-error://")) {
+        throw new Error(
+          "The browser couldn't load a Microsoft page. Check your internet connection (and any VPN or firewall), then try again.",
         );
       }
 

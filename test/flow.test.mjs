@@ -113,7 +113,7 @@ describe("Outlook automation against the mock", { timeout: 120_000 }, () => {
     assert.equal(mock.stats.passwordPosts, 1);
   });
 
-  test("product page first: follows the Sign in that leads to Outlook", async (t) => {
+  test("product page first: goes to the sign-in page, not back to the product page", async (t) => {
     const { client, mock } = await setup(t, {
       variant: "classic",
       landing: true,
@@ -126,6 +126,22 @@ describe("Outlook automation against the mock", { timeout: 120_000 }, () => {
       run.log.join("\n"),
     );
     assert.equal(mock.stats.passwordPosts, 1);
+  });
+
+  test("an unknown email stops with Microsoft's message, ignoring the decoy password box", async (t) => {
+    const { client, mock } = await setup(
+      t,
+      { variant: "classic", focused: [microsoft] },
+      { email: "nobody@example.org" },
+    );
+    const run = job("latest");
+    await assert.rejects(client.getCode(run), /couldn't find an account/);
+    assert.ok(
+      run.log.includes("Entering your email address…"),
+      run.log.join("\n"),
+    );
+    assert.ok(!run.log.includes("Entering your password…"), run.log.join("\n"));
+    assert.equal(mock.stats.passwordPosts, 0);
   });
 
   test("modern sign-in: avoids 'send a code', asks for MFA, skips the prompt", async (t) => {
